@@ -1,0 +1,34 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DH: ${{ secrets.DOCKERHUB_USERNAME || 'local' }}
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build images
+        run: |
+          docker build -t $DH/room-backend:$TAG ./backend
+          docker build -t $DH/room-frontend:$TAG ./frontend
+      - name: Smoke test
+        run: |
+          docker network create room
+          docker run -d --name backend --network room $DH/room-backend:$TAG
+          docker run -d --name frontend --network room -p 8080:80 $DH/room-frontend:$TAG
+          sleep 5
+          curl -f http://localhost:8080/ | grep "Pod Control Room"
+          curl -f http://localhost:8080/api/info
+      - name: Push images
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "$DH" --password-stdin
+          docker push $DH/room-backend:$TAG
+          docker push $DH/room-frontend:$TAG
