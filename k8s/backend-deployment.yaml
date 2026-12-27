@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: control-room
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: backend}
+  template:
+    metadata:
+      labels: {app: backend}
+    spec:
+      containers:
+        - name: backend
+          image: blackbird2009/room-backend:v1
+          ports:
+            - containerPort: 5000
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+          readinessProbe:
+            httpGet: {path: /api/ready, port: 5000}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /api/health, port: 5000}
+            initialDelaySeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: control-room
+spec:
+  selector: {app: backend}
+  ports:
+    - {port: 5000, targetPort: 5000}

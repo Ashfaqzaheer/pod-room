@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pod Control Room</title>
+<style>
+body{margin:0;min-height:100vh;background:linear-gradient(#0e1a33,#1d3461);color:#eef4ff;font:16px/1.5 system-ui,sans-serif;padding:28px;text-align:center}
+h1{font-size:clamp(2rem,6vw,3.6rem);margin:0}
+button{font:inherit;padding:10px 18px;margin:6px;border:0;border-radius:6px;cursor:pointer;background:#ffd166;color:#1b1b1b}
+#floor{display:flex;flex-wrap:wrap;justify-content:center;gap:70px 80px;perspective:900px;padding:70px 0}
+.pod{width:170px;font-size:13px;overflow-wrap:anywhere;transform-style:preserve-3d;animation:drop .8s}
+.cube{width:100px;height:100px;margin:0 auto 46px;position:relative;transform-style:preserve-3d;animation:spin 9s linear infinite}
+.cube i{position:absolute;inset:0;background:hsl(var(--h) 75% 55%/.8);border:2px solid #fff9;transform:var(--t) translateZ(50px)}
+.pod.gone{opacity:.25;filter:grayscale(1)}
+.gone .cube{animation-play-state:paused}
+@keyframes spin{from{transform:rotateX(-22deg) rotateY(0)}to{transform:rotateX(-22deg) rotateY(360deg)}}
+@keyframes drop{from{opacity:0;translate:0 -120px}}
+@media(prefers-reduced-motion:reduce){.pod,.cube{animation:none}.cube{transform:rotateX(-22deg) rotateY(35deg)}}
+</style></head><body>
+<h1>Pod Control Room</h1>
+<p id="msg" role="status">Looking for backend pods…</p>
+<button data-a="load">Generate CPU load</button><button data-a="crash">Crash a pod</button>
+<div id="floor"></div>
+<script>
+const pods=new Map(),$=s=>document.querySelector(s);
+const faces=['rotateY(0deg)','rotateY(90deg)','rotateY(180deg)','rotateY(-90deg)','rotateX(90deg)','rotateX(-90deg)'];
+function hue(v){return ((parseInt(v.replace(/\D/g,''))||1)*150+20)%360}
+function show(d){
+  let p=pods.get(d.pod);
+  if(!p){
+    const el=document.createElement('div');el.className='pod';
+    el.innerHTML='<div class="cube">'+faces.map(f=>'<i style="--t:'+f+'"></i>').join('')+'</div><div></div>';
+    $('#floor').append(el);p={el};pods.set(d.pod,p)}
+  p.seen=Date.now();p.el.style.setProperty('--h',hue(d.version));
+  p.el.lastChild.textContent=`${d.pod} | ${d.version} | ${d.node} | up ${d.uptime}s`}
+async function poll(){
+  try{const r=await fetch('/api/info',{signal:AbortSignal.timeout(2000)});if(!r.ok)throw 0;show(await r.json())}catch{}
+  let live=0;
+  for(const [name,p] of pods){
+    const age=Date.now()-p.seen;p.el.classList.toggle('gone',age>6000);
+    if(age>20000){p.el.remove();pods.delete(name)}else if(age<=6000)live++}
+  $('#msg').textContent=live?`${live} backend pod(s) answering`:'No backend pod is answering';
+  setTimeout(poll,700)}
+document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{
+  try{const d=await(await fetch('/api/'+b.dataset.a,{method:'POST'})).json();alert(`Sent ${b.dataset.a} to ${d.pod}`)}catch{alert('The backend did not answer')}});
+poll();
+</script></body></html>
