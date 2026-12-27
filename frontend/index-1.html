@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pod Control Room</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--ink:#171b24;--mute:#5d6576;--line:#dfe2e8;--ok:#177a4b;--warn:#9a6700;--bad:#b83227}
+@media(prefers-color-scheme:dark){:root{--bg:#101217;--card:#181b22;--ink:#e9ebf0;--mute:#9aa2b2;--line:#2a2f3a;--ok:#4cc38a;--warn:#e3b341;--bad:#f0766b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:24px 20px}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:28px 0 4px}p{margin:0}.hint,small{color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px}
+#status{margin-top:16px;border-left:4px solid var(--c,var(--line))}#status b{font-size:16px;display:block}
+.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.path div{flex:1;min-width:150px}.path span{color:var(--mute)}
+.stat b{display:block;font-size:30px;font-weight:500;font-variant-numeric:tabular-nums}
+.pod{border-top:3px solid var(--v)}.pod h3{margin:0 0 8px;font:500 13px ui-monospace,monospace;overflow-wrap:anywhere}
+.badge{font-weight:600;color:var(--ok)}.lost{opacity:.6}.lost .badge{color:var(--bad)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0}dt{color:var(--mute)}dd{margin:0;text-align:right}
+.bar{height:6px;background:var(--line);border-radius:3px}.bar i{display:block;height:100%;background:var(--v);border-radius:3px;transition:width .5s}
+button{font:500 14px inherit;font-family:inherit;margin-top:10px;padding:9px 16px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--mute)}button:focus-visible{outline:2px solid #3b6fd8;outline-offset:2px}
+#log{list-style:none;margin:12px 0 0;max-height:240px;overflow:auto}#log li{padding:5px 0;border-bottom:1px solid var(--line)}#log time{color:var(--mute);margin-right:12px}
+</style></head><body><main>
+<h1>Pod Control Room</h1>
+<p class="hint">A live view of the backend pods running in your Kubernetes cluster.</p>
+<div class="card" id="status" role="status"><b id="head">Connecting</b><span id="sub">Waiting for the first answer.</span></div>
+
+<h2>How a request travels</h2>
+<div class="path">
+  <div class="card"><b>1. Browser</b><br><small>Asks for /api/info about every second</small></div><span>→</span>
+  <div class="card"><b>2. Ingress</b><br><small>Traefik sends /api to the backend</small></div><span>→</span>
+  <div class="card"><b>3. Backend Service</b><br><small>Lists the pods that are ready</small></div><span>→</span>
+  <div class="card"><b>4. One pod</b><br><small id="last">Waiting</small></div>
+</div>
+
+<div class="grid">
+  <div class="card stat">Pods answering<b id="count">0</b><small>Backend copies serving you</small></div>
+  <div class="card stat">Nodes in use<b id="ncount">0</b><small>Machines those pods run on</small></div>
+  <div class="card stat">Versions live<b id="vers">–</b><small>Two means an update is in progress</small></div>
+  <div class="card stat">Response time<b id="ms">–</b><small>Browser to pod and back</small></div>
+</div>
+
+<h2>Backend pods</h2>
+<p class="hint">A pod appears once it has answered this page. Pods that are not ready get no traffic, so they are not listed.</p>
+<div class="grid" id="pods"></div>
+
+<h2>Try it</h2>
+<div class="grid">
+  <div class="card"><b>Generate load</b><p class="hint">Keeps one pod’s CPU busy for 30 seconds. Check it with docker stats or a metrics tool.</p><button data-a="load">Generate load</button></div>
+  <div class="card"><b>Crash a pod</b><p class="hint">Stops one backend process. Kubernetes restarts it, and its uptime starts again from zero.</p><button data-a="crash">Crash a pod</button></div>
+  <div class="card"><b>Scale (terminal)</b><p class="hint">kubectl scale -n control-room deploy/backend --replicas=5</p></div>
+</div>
+
+<h2>Activity</h2>
+<ul id="log"></ul>
+</main>
+<script>
+const $=s=>document.querySelector(s),pods=new Map(),palette=['#3b6fd8','#8a5cd6','#14866d','#b7791f'];
+const colour=v=>palette[((parseInt(v.replace(/\D/g,''))||1)-1)%4];
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+const dur=s=>s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m';
+let recent=[];
+function log(text){const li=el('li');li.append(el('time','',new Date().toLocaleTimeString()),text);$('#log').prepend(li);if($('#log').children.length>30)$('#log').lastChild.remove()}
+function seen(d){
+  let p=pods.get(d.pod);
+  if(!p){
+    const card=el('div','card pod'),dl=el('dl'),f={},bar=el('div','bar'),fill=el('i'),badge=el('span','badge');
+    card.append(el('h3','',d.pod),badge,dl);
+    for(const k of ['Version','Node','Uptime','Restarts seen','Share of answers']){f[k]=el('dd');dl.append(el('dt','',k),f[k])}
+    bar.append(fill);card.append(bar);$('#pods').append(card);
+    p={card,f,fill,badge,restarts:0};pods.set(d.pod,p);log(`New pod ${d.pod} is answering (${d.version})`)}
+  else if(d.uptime<p.uptime){p.restarts++;log(`${d.pod} restarted`)}
+  Object.assign(p,{uptime:d.uptime,version:d.version,node:d.node,at:Date.now()});
+  recent.push(d.pod);if(recent.length>40)recent.shift();
+  $('#last').textContent=d.pod+' answered';
+  p.card.style.setProperty('--v',colour(d.version))}
+function status(tone,head,sub){$('#status').style.setProperty('--c',`var(--${tone})`);$('#head').textContent=head;$('#sub').textContent=sub}
+function render(ok){
+  const live=[],now=Date.now();
+  for(const [name,p] of pods){
+    const age=now-p.at;
+    if(age>20000){p.card.remove();pods.delete(name);log(`${name} stopped answering and was removed`);continue}
+    const up=age<=6000,share=recent.length?Math.round(recent.filter(x=>x===name).length/recent.length*100):0;
+    if(up)live.push(p);
+    p.card.classList.toggle('lost',!up);p.badge.textContent=up?'● Ready':'● Not answering';
+    p.f.Version.textContent=p.version;p.f.Node.textContent=p.node;p.f.Uptime.textContent=dur(p.uptime);
+    p.f['Restarts seen'].textContent=p.restarts;p.f['Share of answers'].textContent=share+'%';p.fill.style.width=share+'%'}
+  const versions=[...new Set(live.map(p=>p.version))].sort();
+  $('#count').textContent=live.length;$('#ncount').textContent=new Set(live.map(p=>p.node)).size;$('#vers').textContent=versions.join(', ')||'–';
+  if(!ok)status('bad','Backend is not answering','Check the pods: kubectl get pods -n control-room');
+  else if(versions.length>1)status('warn','Update in progress',`Versions ${versions.join(' and ')} are both serving requests.`);
+  else status('ok','Healthy',`${live.length} pod(s) are serving ${versions[0]||''}.`)}
+async function poll(){
+  const t=performance.now();let ok=false;
+  try{const r=await fetch('/api/info',{signal:AbortSignal.timeout(2000)});if(r.ok){seen(await r.json());ok=true}}catch{}
+  $('#ms').textContent=ok?Math.round(performance.now()-t)+' ms':'–';
+  render(ok);setTimeout(poll,700)}
+document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{
+  const a=b.dataset.a;
+  try{const d=await(await fetch('/api/'+a,{method:'POST'})).json();log(`You asked ${d.pod} to ${a==='load'?'run CPU load':'crash'}`)}catch{log('Request failed: the backend did not answer')}});
+poll();
+</script></body></html>
