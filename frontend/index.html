@@ -2,45 +2,88 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pod Control Room</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-body{margin:0;min-height:100vh;background:linear-gradient(#0e1a33,#1d3461);color:#eef4ff;font:16px/1.5 system-ui,sans-serif;padding:28px;text-align:center}
-h1{font-size:clamp(2rem,6vw,3.6rem);margin:0}
-button{font:inherit;padding:10px 18px;margin:6px;border:0;border-radius:6px;cursor:pointer;background:#ffd166;color:#1b1b1b}
-#floor{display:flex;flex-wrap:wrap;justify-content:center;gap:70px 80px;perspective:900px;padding:70px 0}
-.pod{width:170px;font-size:13px;overflow-wrap:anywhere;transform-style:preserve-3d;animation:drop .8s}
-.cube{width:100px;height:100px;margin:0 auto 46px;position:relative;transform-style:preserve-3d;animation:spin 9s linear infinite}
-.cube i{position:absolute;inset:0;background:hsl(var(--h) 75% 55%/.8);border:2px solid #fff9;transform:var(--t) translateZ(50px)}
-.pod.gone{opacity:.25;filter:grayscale(1)}
-.gone .cube{animation-play-state:paused}
-@keyframes spin{from{transform:rotateX(-22deg) rotateY(0)}to{transform:rotateX(-22deg) rotateY(360deg)}}
-@keyframes drop{from{opacity:0;translate:0 -120px}}
-@media(prefers-reduced-motion:reduce){.pod,.cube{animation:none}.cube{transform:rotateX(-22deg) rotateY(35deg)}}
+:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--ink:#171b24;--mute:#626a7a;--line:#dfe2e8;--ok:#177a4b;--bad:#b83227}
+@media(prefers-color-scheme:dark){:root{--bg:#101217;--card:#181b22;--ink:#e9ebf0;--mute:#98a0b0;--line:#2a2f3a;--ok:#4cc38a;--bad:#f0766b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+header,main{max-width:1080px;margin:auto;padding:20px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:18px;margin:0}h2{font-size:13px;font-weight:600;margin:0 0 12px}
+#state{color:var(--mute)}#state::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--c,var(--mute))}
+button{font:500 13px inherit;font-family:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--mute)}button:focus-visible{outline:2px solid #3b6fd8;outline-offset:2px}
+button.danger{color:var(--bad);margin-left:8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px}
+.stats span{color:var(--mute)}.stats b{display:block;font-size:28px;font-weight:500;font-variant-numeric:tabular-nums}
+#mix{display:flex;height:6px;margin-top:14px;border-radius:3px;overflow:hidden;background:var(--line)}
+#mix i{transition:flex-grow .5s}
+#nodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.node{border:1px solid var(--line);border-radius:6px;padding:12px}
+.node h3{margin:0 0 8px;font:400 12px "IBM Plex Mono",monospace;color:var(--mute)}
+.pod{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line);animation:in .4s both}
+.pod code{font:12px "IBM Plex Mono",monospace;overflow-wrap:anywhere}.pod small{display:block;color:var(--mute)}
+.block{flex:none;width:18px;height:18px;background:var(--v);border-radius:2px;box-shadow:4px -4px 0 -1px color-mix(in srgb,var(--v) 45%,var(--card))}
+.pod.lost{opacity:.45}.pod.lost .block{background:var(--mute);box-shadow:none}
+#log{list-style:none;margin:0;padding:0;max-height:220px;overflow:auto}
+#log li{padding:6px 0;border-top:1px solid var(--line)}#log time{color:var(--mute);font-family:"IBM Plex Mono",monospace;margin-right:12px}
+@keyframes in{from{opacity:0;translate:0 6px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
-<h1>Pod Control Room</h1>
-<p id="msg" role="status">Looking for backend pods…</p>
-<button data-a="load">Generate CPU load</button><button data-a="crash">Crash a pod</button>
-<div id="floor"></div>
+<header>
+  <div><h1>Pod Control Room</h1><span id="state">Connecting</span></div>
+  <div><button data-a="load">Generate load</button><button data-a="crash" class="danger">Crash a pod</button></div>
+</header>
+<main>
+  <section><div class="stats">
+    <div><span>Responding pods</span><b id="count">0</b></div>
+    <div><span>Nodes in use</span><b id="ncount">0</b></div>
+    <div><span>Versions live</span><b id="vers">–</b></div>
+    <div><span>Response time</span><b id="ms">–</b></div>
+  </div><div id="mix" aria-hidden="true"></div></section>
+  <section><h2>Pods by node</h2><div id="nodes"></div></section>
+  <section><h2>Activity</h2><ul id="log"></ul></section>
+</main>
 <script>
-const pods=new Map(),$=s=>document.querySelector(s);
-const faces=['rotateY(0deg)','rotateY(90deg)','rotateY(180deg)','rotateY(-90deg)','rotateX(90deg)','rotateX(-90deg)'];
-function hue(v){return ((parseInt(v.replace(/\D/g,''))||1)*150+20)%360}
-function show(d){
+const $=s=>document.querySelector(s),pods=new Map(),palette=['#3b6fd8','#8a5cd6','#14866d','#b7791f'];
+const colour=v=>palette[((parseInt(v.replace(/\D/g,''))||1)-1)%4];
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+function log(text){const li=el('li');li.append(el('time','',new Date().toLocaleTimeString()),text);$('#log').prepend(li);if($('#log').children.length>30)$('#log').lastChild.remove()}
+function node(name){
+  let n=[...$('#nodes').children].find(x=>x.dataset.n===name);
+  if(!n){n=el('div','node');n.dataset.n=name;n.append(el('h3','',name));$('#nodes').append(n)}
+  return n}
+function seen(d){
   let p=pods.get(d.pod);
   if(!p){
-    const el=document.createElement('div');el.className='pod';
-    el.innerHTML='<div class="cube">'+faces.map(f=>'<i style="--t:'+f+'"></i>').join('')+'</div><div></div>';
-    $('#floor').append(el);p={el};pods.set(d.pod,p)}
-  p.seen=Date.now();p.el.style.setProperty('--h',hue(d.version));
-  p.el.lastChild.textContent=`${d.pod} | ${d.version} | ${d.node} | up ${d.uptime}s`}
-async function poll(){
-  try{const r=await fetch('/api/info',{signal:AbortSignal.timeout(2000)});if(!r.ok)throw 0;show(await r.json())}catch{}
-  let live=0;
+    const row=el('div','pod'),info=el('div'),meta=el('small');
+    info.append(el('code','',d.pod),meta);row.append(el('span','block'),info);node(d.node).append(row);
+    p={row,meta};pods.set(d.pod,p);log(`${d.pod} started responding (${d.version})`)}
+  else if(d.uptime<p.uptime)log(`${d.pod} restarted`);
+  Object.assign(p,{uptime:d.uptime,version:d.version,node:d.node,at:Date.now()});
+  p.row.style.setProperty('--v',colour(d.version));
+  p.meta.textContent=`${d.version}, up ${d.uptime}s`}
+function render(){
+  const live=[],now=Date.now();
   for(const [name,p] of pods){
-    const age=Date.now()-p.seen;p.el.classList.toggle('gone',age>6000);
-    if(age>20000){p.el.remove();pods.delete(name)}else if(age<=6000)live++}
-  $('#msg').textContent=live?`${live} backend pod(s) answering`:'No backend pod is answering';
-  setTimeout(poll,700)}
+    const age=now-p.at;p.row.classList.toggle('lost',age>6000);
+    if(age<=6000)live.push(p);
+    else if(age>20000){const n=p.row.parentNode;p.row.remove();pods.delete(name);if(n.children.length===1)n.remove();log(`${name} removed`)}}
+  const versions=[...new Set(live.map(p=>p.version))].sort();
+  $('#count').textContent=live.length;$('#ncount').textContent=new Set(live.map(p=>p.node)).size;
+  $('#vers').textContent=versions.join(', ')||'–';
+  $('#mix').replaceChildren(...versions.map(v=>{const i=el('i');i.style.background=colour(v);i.style.flexGrow=live.filter(p=>p.version===v).length;return i}))}
+async function poll(){
+  const t=performance.now();let ok=false;
+  try{const r=await fetch('/api/info',{signal:AbortSignal.timeout(2000)});if(r.ok){seen(await r.json());ok=true}}catch{}
+  $('#ms').textContent=ok?Math.round(performance.now()-t)+' ms':'–';
+  $('#state').textContent=ok?'Backend reachable':'Backend not responding';
+  $('#state').style.setProperty('--c',ok?'var(--ok)':'var(--bad)');
+  render();setTimeout(poll,700)}
 document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{
-  try{const d=await(await fetch('/api/'+b.dataset.a,{method:'POST'})).json();alert(`Sent ${b.dataset.a} to ${d.pod}`)}catch{alert('The backend did not answer')}});
+  const a=b.dataset.a;
+  try{const d=await(await fetch('/api/'+a,{method:'POST'})).json();log(`${a==='load'?'Load':'Crash'} requested on ${d.pod}`)}catch{log('Request failed: backend did not answer')}});
 poll();
 </script></body></html>
